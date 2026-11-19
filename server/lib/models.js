@@ -3,8 +3,11 @@
 // Pure lookup: the default model is passed in rather than read from env, so this stays testable.
 
 const ALLOWED_MODELS = {
+    'gpt-6.2-astra': { path: 'responses', label: 'GPT-6.2 Astra', supportsEffort: true },
     'gpt-6-astra':   { path: 'responses', label: 'GPT-6 Astra',   supportsEffort: true },
+    'gpt-6.2-sol':   { path: 'responses', label: 'GPT-6.2 Sol',   supportsEffort: true },
     'gpt-6.1-sol':   { path: 'responses', label: 'GPT-6.1 Sol',   supportsEffort: true },
+    'gpt-6.1-terra': { path: 'responses', label: 'GPT-6.1 Terra', supportsEffort: true },
     'gpt-6-sol':     { path: 'responses', label: 'GPT-6 Sol',     supportsEffort: true },
     'gpt-6-luna':    { path: 'responses', label: 'GPT-6 Luna',    supportsEffort: true },
     'gpt-5.6-sol':   { path: 'responses', label: 'GPT-5.6 Sol',   supportsEffort: true },

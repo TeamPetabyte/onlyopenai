@@ -29,7 +29,7 @@ billing is built in.
 - **Knowledge base** — the org's standards and SAP manuals in an OpenAI vector
   store (`search_knowledge`) plus local reference files behind function tools
   (`find_bapi`, `get_transaction_info`, `get_best_practice`, …)
-- **Model picker** — GPT-6 Astra and the GPT-5.6 family (Responses API,
+- **Model picker** — the GPT-6 family (6.2 Astra/Sol, 6.1 Sol/Terra, 6 Astra/Sol/Luna) and the GPT-5.6 family (Responses API,
   reasoning effort low/medium/high) or GPT-5.5 (Chat Completions); `store: false`,
   conversation state is replayed by the server, nothing is kept at OpenAI
 - **Multi-tenant** — each *project* = one customer/org; data is scoped by
@@ -79,7 +79,7 @@ Browser ──HTTPS──▶ Cloudflare tunnel ──▶ Node/Express server (:3
 | Web | Express, CORS, Helmet |
 | Auth | session cookie (HttpOnly) + CSRF, bcrypt, `express-rate-limit` |
 | DB | PostgreSQL (`pg`) + SQL migrations |
-| AI | `openai` SDK — Responses API (gpt-6-astra, gpt-6.1-sol, gpt-6-sol/luna, gpt-5.6-sol/terra/luna) and Chat Completions (gpt-5.5); `gpt-6-luna` router |
+| AI | `openai` SDK — Responses API (gpt-6.2-astra/sol, gpt-6-astra, gpt-6.1-sol/terra, gpt-6-sol/luna, gpt-5.6-sol/terra/luna) and Chat Completions (gpt-5.5); `gpt-6-luna` router |
 | ABAP | `@abaplint/core` (MIT) for syntax / variable / type checks, no SAP system needed |
 | Frontend build | Vite + `@tailwindcss/vite` (`npm run build` → `dist/`) |
 | Validation | `zod` |
@@ -167,7 +167,7 @@ HTTP. It needs a reachable Postgres: `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASS`
 ## 🤖 Models & Pricing
 
 - **Answer models** (picked per message in the UI, registry in `server/lib/models.js`):
-  `gpt-6-astra`, `gpt-6.1-sol` (default), `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` on the
+  `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol` (default), `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` on the
   Responses API with reasoning effort; `gpt-5.5` on Chat Completions. Anything
   else falls back to `OPENAI_MODEL`.
 - **Router model:** `gpt-6-luna` at reasoning effort `none` (cheap/fast skill classification on every message).
