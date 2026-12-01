@@ -6,6 +6,7 @@ const router = express.Router();
 const crypto = require('crypto');
 const { buildChatContext } = require('../lib/chat-context');
 const {
+    answerLanguageBlock,
     applyCodePlaceholder,
     buildPreAnalysis,
     chatRateLimiter,
@@ -231,6 +232,8 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
         finalSystemPrompt += supportingKnowledgeBlock(supportingSkillIds);
         // static scan + matching documents up front, so the model spends its budget on judgement.
         finalSystemPrompt += await buildPreAnalysis(prompt, targetRelease);
+        // last, so nothing after it can pull the answer back into English
+        finalSystemPrompt += answerLanguageBlock(prompt);
 
         // function tools เท่านั้น — file_search ใช้กับ Chat Completions ไม่ได้ (RAG ผ่าน search_knowledge)
         const chatTools = PHASE4_TOOLS.filter(t => t.type === 'function');

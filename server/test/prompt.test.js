@@ -147,3 +147,34 @@ test('targetReleaseBlock: unknown, missing or prototype keys fall back to v750',
         assert.ok(prompt.targetReleaseBlock(r).includes(': v750'), `${r} did not fall back`);
     }
 });
+
+test('answerLanguageBlock: Thai words around a code paste force a Thai answer', () => {
+    const block = prompt.answerLanguageBlock('อธิบายโค้ดนี้ให้หน่อย\n' + PASTE);
+    assert.match(block, /Answer language for this message: Thai/);
+    assert.match(prompt.answerLanguageBlock('โปรแกรมนี้ทำอะไร'), /Thai/);
+});
+
+test('answerLanguageBlock: English request, bare paste, or Thai only inside the code adds nothing', () => {
+    assert.equal(prompt.answerLanguageBlock('What does this do?\n' + PASTE), '');
+    assert.equal(prompt.answerLanguageBlock(PASTE), '');
+    assert.equal(prompt.answerLanguageBlock("REPORT z.\n* หมายเหตุภาษาไทย\nWRITE 'สวัสดี'."), '');
+    assert.equal(prompt.answerLanguageBlock(''), '');
+});
+
+test('PROMPT_COMMON_APPENDIX: one answer format for every model', () => {
+    const a = prompt.PROMPT_COMMON_APPENDIX;
+    // gpt-6.2 followed old <analysis>/<code> skill templates and repeated the file per step
+    assert.match(a, /replaces any <output_format>, <analysis> or <code> template/);
+    // gpt-6.2 kept an unused report-level DATA because the rule said "local variable"
+    assert.match(a, /program-level in a standalone report/);
+    assert.match(a, /a TOP include, a function group, a module pool/);
+});
+
+test('answerLanguageBlock: the typed text decides; the file counts only when nothing was typed', () => {
+    const withFile = (typed, name, body) => (typed ? typed + '\n\n' : '') + `[File: ${name}]\n` + body;
+    assert.equal(prompt.answerLanguageBlock(withFile('Please review', 'รายงาน.abap', PASTE)), '');
+    assert.equal(prompt.answerLanguageBlock(withFile('Write this report', 'spec.txt', 'รายงานแสดง PO ที่ยังเปิด')), '');
+    assert.match(prompt.answerLanguageBlock(withFile('', 'spec.txt', 'รายงานแสดง PO ที่ยังเปิด')), /Thai/);
+    assert.match(prompt.answerLanguageBlock(withFile('ช่วยรีวิว', 'z.abap', PASTE)), /Thai/);
+    assert.equal(prompt.answerLanguageBlock(withFile('', 'รายงาน.abap', PASTE)), '');
+});

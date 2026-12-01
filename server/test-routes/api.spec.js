@@ -302,6 +302,7 @@ test.describe('privilege boundaries', () => {
         assert.equal(r.status, 200, r.text);
         assert.equal(r.json.status.source, 'db', JSON.stringify(r.json.status));
         assert.ok(r.json.skills.some(s => s.id === 'generate_alv_report'), 'generate_alv_report not seeded');
+        assert.ok(r.json.skills.some(s => s.id === 'explain_code'), 'explain_code not seeded');
     });
 
     test('an admin cannot reset a trainer password, demote them, or delete them', async () => {

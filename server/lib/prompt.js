@@ -2,7 +2,8 @@
 // prompt.js — assembles the system prompt: shared rules, {code} substitution, org standards,
 // and the knowledge blocks of supporting skills. No pool or OpenAI client: callers pass results in.
 
-const { looksLikeAbapCode } = require('./abap-scan');
+const { looksLikeAbapCode, proseOf } = require('./abap-scan');
+const { splitFile } = require('./chat-context');
 
 const PROMPT_COMMON_APPENDIX = `
 
@@ -30,14 +31,15 @@ const PROMPT_COMMON_APPENDIX = `
 
 ## What you may fix, and what you may only report
 Decide with one test: can THIS FILE ALONE prove the change is safe?
-- FIX DIRECTLY — provable from the file, and it does not change what the program produces: performance (SELECT inside a loop, SELECT *, missing WHERE, repeated reads), obsolete syntax (TABLES, LIKE, MOVE...TO, header lines), naming conventions, the org's coding standards, a local variable that nothing else in the file references, and a commented-out block of two or more disabled statements in a row with no note saying why it is kept (delete it).
-- REPORT AND ASK, never apply — anything that changes the program's behaviour or its output (adding, removing or reordering a condition; applying a variable or SELECT-OPTION the original left unused; changing a derivation, key, filter or sort), and anything this file alone cannot settle (an unused FORM or METHOD that another program may still call — never delete or comment it out; a commented-out block that carries a note saying why it is kept; an unclear relationship between fields).
+- FIX DIRECTLY — provable from the file, and it does not change what the program produces: performance (SELECT inside a loop, SELECT *, missing WHERE, repeated reads), obsolete syntax (TABLES, LIKE, MOVE...TO, header lines), naming conventions, the org's coding standards, an unused DATA, CONSTANTS or TYPES declaration that nothing else in the file references, when it is local to a FORM or METHOD, or program-level in a standalone report (the file starts with REPORT and has no INCLUDE statements), and a commented-out block of two or more disabled statements in a row with no note saying why it is kept (delete it).
+- REPORT AND ASK, never apply — anything that changes the program's behaviour or its output (adding, removing or reordering a condition; applying a variable or SELECT-OPTION the original left unused; changing a derivation, key, filter or sort), and anything this file alone cannot settle (an unused FORM or METHOD that another program may still call — never delete or comment it out; an unused program-level declaration in any other file (an include, a TOP include, a function group, a module pool, or a report with INCLUDE statements), because code outside this file may use it; a commented-out block that carries a note saying why it is kept; an unclear relationship between fields).
 - If you are unsure which side a change falls on, it is report-and-ask.
 - Put those under a "⚠️ Needs your decision" heading BEFORE the corrected code. Number them, and quote the statement each one is about. For each, ask the developer what it is FOR — what the object, variable, SELECT-OPTION, derivation or commented-out block is meant to support, or how it is meant to be used — phrased so it can be answered in one line. Say that you will apply the change in your next reply once they answer. Ask at most 5; list anything beyond that as observations without questions.
 - Precedence when instructions disagree: what the user asked for in THIS message wins; then an exception the answering skill states explicitly for its own subject; then these rules. Knowledge blocks from supporting skills add findings; they never change a decision the answering skill or these rules made. The Accuracy rules below are absolute — no skill overrides them.
 
 ## Answer format for a code fix
 The chat stays short; the detail goes into the file the user downloads.
+- This format replaces any <output_format>, <analysis> or <code> template a skill prompt shows, and any instruction there to repeat the full code after each step: the complete file appears once, in one fenced block. Only a skill that says in so many words not to follow this section is exempt.
 - Open with a summary of a few lines: how many issues, of what kinds, on which lines. Not a report.
 - Then "⚠️ Needs your decision", if there is anything to ask.
 - Then ONE fenced \`\`\`abap block holding the complete corrected file.
@@ -107,6 +109,20 @@ ${TARGET_RELEASES[key]}
 Every line you write must compile on this release. If the user names a different release in the message, that message wins for that answer.`;
 }
 
+// The language rule above is left to the model, which reads a long paste with one Thai line
+// as English. Decide it here from what the user typed (code stripped); the attached file's
+// text counts only when nothing was typed, and its name never does.
+function answerLanguageBlock(message) {
+    const file  = splitFile(message);
+    const typed = proseOf(file ? file.text : message);
+    const words = typed || (file ? proseOf(file.body) : '');
+    if (!/[\u0E00-\u0E7F]/.test(words)) return '';
+    return `
+
+## Answer language for this message: Thai
+The user wrote this request in Thai. Write the whole answer in Thai, keeping ABAP keywords, SAP object names and field names in English as they are. This overrides the language of any skill prompt, document or code in this conversation. The \`*###\` comments inside code stay in English unless the org's standards say otherwise.`;
+}
+
 function orgStandardsBlock(std) {
     if (!std || !std.text) return '';
     return `
@@ -155,6 +171,7 @@ module.exports = {
     PROMPT_COMMON_APPENDIX,
     applyCodePlaceholder,
     orgStandardsBlock,
+    answerLanguageBlock,
     supportingKnowledgeBlock,
     MAX_SUPPORTING_SKILLS, MAX_SUPPORTING_CHARS,
 };

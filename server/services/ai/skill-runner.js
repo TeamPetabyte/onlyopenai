@@ -1,5 +1,5 @@
 // skill-runner.js — รัน prompt หนึ่ง skill หนึ่งคำถาม (Prompt Lab + evals ใช้ร่วมกัน)
-const { PROMPT_COMMON_APPENDIX, applyCodePlaceholder, orgStandardsBlock } = require('../../lib/prompt');
+const { PROMPT_COMMON_APPENDIX, applyCodePlaceholder, orgStandardsBlock, answerLanguageBlock } = require('../../lib/prompt');
 
 module.exports = function createSkillRunner({ ai, tools }) {
 const { openai, resolveModel, resolveEffort, PHASE4_TOOLS } = ai;
@@ -11,6 +11,7 @@ async function runSkillPromptOnce({ userId, skillContent, question, model, effor
     systemPrompt += PROMPT_COMMON_APPENDIX;
     systemPrompt += orgStandardsBlock(await getOrgStandards());
     systemPrompt += await buildPreAnalysis(question);
+    systemPrompt += answerLanguageBlock(question);
 
     const { model: reqModel, path: modelPath } = resolveModel(model);
     const reqEffort = resolveEffort(effort);

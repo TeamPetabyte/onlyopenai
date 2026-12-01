@@ -17,10 +17,11 @@ billing is built in.
 - **Streaming chat** (SSE) with an SAP-specialist persona
 - **Skill router** — `gpt-6-luna` classifies each message and applies the
   best-matching prompt; skills whose code-shape rule fires add their knowledge
-- **7 skills** — 6 review skills (obsolete statements, SELECT best practice,
-  SELECT in loop, LIKE, commented-out code, general best practice) and
+- **8 skills** — 6 review skills (obsolete statements, SELECT best practice,
+  SELECT in loop, LIKE, commented-out code, general best practice),
   `generate_alv_report`, which turns a written spec into a CL_SALV_TABLE report
-  with every assumption written as a `*###` comment
+  with every assumption written as a `*###` comment, and `explain_code`, which explains
+  what existing code does (flow, tables and BAPIs it touches, what to watch) without changing it
 - **Target SAP release per project** (`v731` / `v740sp08` / `v750` / `cloud`) —
   appended to every prompt so the model writes syntax that compiles there
 - **Real syntax check** — the `check_abap_syntax` tool runs abaplint
@@ -102,7 +103,7 @@ Browser ──HTTPS──▶ Cloudflare tunnel ──▶ Node/Express server (:3
 │   │   └── ai/                  # client, tools + tool-defs, skill-router, skill-runner (Responses loop)
 │   ├── lib/                     # abap-scan (rules + abaplint), prompt (appendix, target release), models
 │   ├── skill-prompts.js         # DB-backed prompt registry (+ file fallback, seeds new file skills)
-│   ├── config/skill-prompts.json# seed/fallback prompt catalog (7 skills)
+│   ├── config/skill-prompts.json# seed/fallback prompt catalog (8 skills)
 │   ├── knowledge/               # 15 SAP/ABAP reference files (function-tool RAG)
 │   ├── migrations/*.sql         # versioned schema migrations
 │   ├── test/                    # unit tests (node --test)
