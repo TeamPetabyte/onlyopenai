@@ -140,7 +140,7 @@ function validate(schema, key = 'body') {
     return function (req, res, next) {
         const result = schema.safeParse(req[key] || {});
         if (!result.success) {
-            const first = result.error.errors[0] || {};
+            const first = result.error.issues[0] || {};
             const path  = (first.path || []).join('.') || 'input';
             const msg   = first.message || 'invalid input';
             return res.status(400).json({ ok: false, error: `${path}: ${msg}` });
