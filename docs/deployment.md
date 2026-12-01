@@ -406,7 +406,7 @@ sudo crontab -e
 เปลี่ยนจากเดิม **เพิ่มสองบรรทัดก่อน restart**:
 
 ```powershell
-cd C:\petabyte\onlyopenai-master
+cd E:\petabyte\PipekAI
 git fetch
 git reset --hard origin/master
 npm ci --include=dev  # devDependencies ที่ root (vite/eslint) — ครั้งแรกหรือเมื่อ package.json เปลี่ยน

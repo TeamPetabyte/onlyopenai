@@ -209,7 +209,7 @@ Production runs on a Windows server as an NSSM service, exposed via a Cloudflare
 - **Update to the latest release** (PowerShell, one line):
 
 ```powershell
-cd C:\petabyte\onlyopenai-master; git fetch origin; git reset --hard origin/master; npm run build; C:\petabyte\nssm.exe restart PetabyteAi
+cd E:\petabyte\PipekAI; git fetch origin; git reset --hard origin/master; npm run build; E:\petabyte\nssm.exe restart PetabyteAi
 ```
 
 `npm run build` is required every time — `dist/` is gitignored and the server
