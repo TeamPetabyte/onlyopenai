@@ -75,6 +75,8 @@
                     btn.textContent = 'Log in';
                     return;
                 }
+                // every login starts on the default model; a pick lasts until the next login
+                try { localStorage.removeItem('agenthub_model_' + result.session.username); } catch (_) { }
                 // forced password change → go to dedicated page first
                 if (result.mustChangePassword) {
                     window.location.href = '/change-password';
