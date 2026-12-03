@@ -34,7 +34,9 @@ const ICON = {
                 const s = Auth.getSession(); if (!s) return;
                 this.balance = parseFloat(localStorage.getItem('agenthub_balance_' + s.username) || '100');
                 try { this.usageHistory = JSON.parse(localStorage.getItem('agenthub_history_' + s.username) || '[]'); } catch { this.usageHistory = []; }
-                this.selectedModel  = localStorage.getItem('agenthub_model_'  + s.username) || this.selectedModel;
+                // only a model the user picked themselves (onModelChange). The older agenthub_model_ key was
+                // written on every save, so it also froze whatever the default was at the time.
+                this.selectedModel  = localStorage.getItem('agenthub_modelpick_' + s.username) || this.selectedModel;
                 // map ค่าเก่า max/xhigh/none เป็นตัวที่เหลือ — ไม่รีเซ็ตตัวเลือกของ user
                 const EFFORT_MAP = { none: 'low', xhigh: 'high', max: 'high' };
                 const savedEffort = localStorage.getItem('agenthub_effort_' + s.username);
@@ -50,7 +52,6 @@ const ICON = {
                 localStorage.setItem('agenthub_balance_' + s.username, this.balance.toString());
                 localStorage.setItem('agenthub_history_' + s.username, JSON.stringify(this.usageHistory));
                 localStorage.setItem('agenthub_balance', this.balance.toString());
-                localStorage.setItem('agenthub_model_'  + s.username, this.selectedModel);
                 localStorage.setItem('agenthub_effort_' + s.username, this.selectedEffort);
             },
             addUsageEntry(entry) {
@@ -1167,6 +1168,8 @@ const ICON = {
         // --- Model + effort pickers (effort มีเฉพาะตระกูล reasoning: gpt-5.6, gpt-6) ---
         function onModelChange(v) {
             State.selectedModel = v; State.save();
+            const s = Auth.getSession();
+            if (s) localStorage.setItem('agenthub_modelpick_' + s.username, v);   // remembered across logins
             const eff = document.getElementById('effort-select');
             if (eff) eff.style.display = /^gpt-(5\.6|6)/.test(v) ? '' : 'none';
         }
