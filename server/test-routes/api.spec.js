@@ -102,7 +102,7 @@ test.describe('login', () => {
     });
 
     test('wrong guesses by someone else do not end a session that is already open', async () => {
-        const vic = { username: 'rt_victim', password: 'RouteVic#1' };
+        const vic = { username: 'rt_lockee', password: 'RouteVic#1' };
         await srv.createAdmin(vic.username, vic.password);
         const live = (await srv.login(vic.username, vic.password)).auth;
         let last;
