@@ -101,6 +101,17 @@ test.describe('login', () => {
         assert.equal(correct.status, 423);
     });
 
+    test('wrong guesses by someone else do not end a session that is already open', async () => {
+        const vic = { username: 'rt_victim', password: 'RouteVic#1' };
+        await srv.createAdmin(vic.username, vic.password);
+        const live = (await srv.login(vic.username, vic.password)).auth;
+        let last;
+        for (let i = 0; i < 5; i++) last = await srv.login(vic.username, 'Nope#0000');
+        assert.equal(last.status, 423, last.text);
+        const still = await srv.req('GET', '/api/users', { auth: live });
+        assert.equal(still.status, 200, still.text);
+    });
+
     test('logout kills the session', async () => {
         const r = await srv.login(USER.username, USER.password);
         const out = await srv.req('POST', '/api/logout', { auth: r.auth });
@@ -122,6 +133,16 @@ test.describe('gates', () => {
         const { auth } = await srv.login(USER.username, USER.password);
         const r = await srv.req('GET', '/api/users', { auth });
         assert.equal(r.status, 403);
+        assert.equal((await srv.req('GET', '/api/knowledge', { auth })).status, 403);
+    });
+
+    test('a user cannot be created in a project that does not exist, and the name stays free', async () => {
+        const body = { username: 'rt_orphan', password: 'RouteOrph#1', projectId: 'proj_no_such' };
+        const bad = await srv.req('POST', '/api/users', { auth: admin, body });
+        assert.equal(bad.json.ok, false, bad.text);
+        assert.match(bad.json.error, /Project not found/);
+        const good = await srv.req('POST', '/api/users', { auth: admin, body: { ...body, projectId: PROJECT } });
+        assert.equal(good.json.ok, true, good.text);
     });
 
     test('a state-changing request with the cookie but no csrf header is refused', async () => {
@@ -249,6 +270,7 @@ test.describe('tenant isolation', () => {
     test('history is scoped to the caller, with or without a userId parameter', async () => {
         const mine = await srv.req('GET', '/api/history', { auth: user });
         assert.equal(mine.status, 200, mine.text);
+        assert.equal(typeof mine.json.totals.requests, 'number', 'usage summary totals');
         const spoofed = await srv.req('GET', `/api/history?userId=${otherId}`, { auth: user });
         assert.equal(spoofed.status, 200);
         for (const row of [...(mine.json.history || []), ...(spoofed.json.history || [])]) {

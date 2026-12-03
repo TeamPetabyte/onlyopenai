@@ -1,5 +1,5 @@
 // overview.js — หน้า Overview + transaction by date + topup
-import { escapeHtml, jsArg, flash, formatMoney, formatTHB, hideModal, showModal } from './helpers.js';
+import { escapeHtml, jsArg, flash, formatDateStd, formatMoney, formatTHB, hideModal, showModal } from './helpers.js';
 
 export default {
   // --- Overview ---
@@ -300,10 +300,7 @@ export default {
           + '<td class="tx-cell-amount ' + sign + '">' + amountStr + '</td>'
           + '</tr>';
       } else {
-        var dt = new Date(r.created_at);
-        var dateStr = dt.toLocaleDateString('th-TH', {
-          day:'2-digit', month:'2-digit', year:'2-digit'
-        }) + ' ' + dt.toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'});
+        var dateStr = formatDateStd(r.created_at);
         var refStr = r.ref_type
           ? '<span class="tx-cell-mono">' + escapeHtml(r.ref_type) +
             (r.ref_id ? '#' + r.ref_id : '') + '</span>'

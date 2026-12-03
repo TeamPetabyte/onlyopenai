@@ -3,6 +3,7 @@ const fs_mod   = require('fs');
 const path_mod = require('path');
 const abapScan = require('../../lib/abap-scan');
 const { looksLikeAbapCode, checkAbapSyntax } = abapScan;
+const { splitFile } = require('../../lib/chat-context');
 
 module.exports = function createAiTools({ ai }) {
 const { HAS_API_KEY, openai, getVectorStoreId, markProjectKeyInvalid, KNOWLEDGE_DIR } = ai;
@@ -298,14 +299,18 @@ function scanQueryTerms(scan) {
 
 /** Findings + the documents that speak to them, ready to drop into the prompt. */
 async function buildPreAnalysis(userMessage, release) {
-    const text = String(userMessage || '');
+    const whole = String(userMessage || '');
+    // an attached file is scanned alone: the typed sentence and the "[File: …]" header are not ABAP
+    // and would shift every line number
+    const file = splitFile(whole);
+    const text = file && looksLikeAbapCode(file.body) ? file.body : whole;
     if (!looksLikeAbapCode(text)) return '';
 
     let block = '';
     try {
         const scan = checkAbapSyntax(text, release);
         if (scan.issueCount > 0) {
-            block += '\n\n## Detected by a static scan of the code above (line numbers are exact)\n'
+            block += `\n\n## Detected by a static scan of ${text === whole ? 'the code above' : 'the attached file'} (line numbers are exact)\n`
                   + 'These were found mechanically — treat them as given and spend your effort on the fix, not on locating them. This list is not exhaustive; keep looking for anything it cannot see.\n';
             for (const i of scan.issues) {
                 block += `  line ${i.line} [${i.severity}] ${i.message}\n      ${String(i.code).slice(0, 110)}\n`;
@@ -314,7 +319,7 @@ async function buildPreAnalysis(userMessage, release) {
 
         // query = defects found by the scan + a short first prose line (longer drags report headers in)
         const terms = scanQueryTerms(scan);
-        const ask = abapScan.firstProseLine(text);
+        const ask = abapScan.firstProseLine(text === whole ? whole : file.text);
         const query = [...terms, ask.slice(0, 120)].filter(Boolean).join(' ').trim();
         if (query) {
             const r = await searchKnowledge(query);
@@ -355,6 +360,7 @@ async function executeTool(name, args, ctx = {}) {
         ? Object.entries(args).map(([k, v]) => `${k}:${typeof v === 'string' ? v.length + 'ch' : typeof v}`).join(',')
         : typeof args;
     console.log(`[🔧 tool] ${name}(${shape})`);
+    if (!args || typeof args !== 'object') args = {};   // the model can send a literal null
     switch (name) {
         case 'find_bapi':            return findBapi(args.task, args.module);
         case 'check_abap_syntax':    return checkAbapSyntax(args.code || '', ctx.release);
@@ -380,6 +386,14 @@ function toResponsesTools(tools) {
         description: t.function.description,
         parameters: t.function.parameters,
     }));
+}
+
+// readable characters of a Responses input array (encrypted reasoning blobs are not billed as text)
+function inputChars(input) {
+    return (input || []).reduce((n, it) => n
+        + (typeof it.content === 'string' ? it.content.length
+            : Array.isArray(it.content) ? it.content.reduce((k, c) => k + String(c.text || '').length, 0) : 0)
+        + String(it.output || '').length + String(it.arguments || '').length, 0);
 }
 
 async function runResponsesTurn({ oai, userId, model, effort, instructions, userPrompt, history, tools, sendEvent, acc, isAborted, setStream, release }) {
@@ -416,6 +430,7 @@ async function runResponsesTurn({ oai, userId, model, effort, instructions, user
         setStream(stream);
         const fcalls = {};   // item_id → { call_id, name, args }
         let usage = null, incomplete = null, outputItems = [];
+        const textBefore = acc.fullText.length;
         try {
             for await (const ev of stream) {
                 if (isAborted()) break;
@@ -446,8 +461,7 @@ async function runResponsesTurn({ oai, userId, model, effort, instructions, user
                 }
             }
         } catch (streamErr) {
-            if (isAborted()) return { calls: [], incomplete: null, outputItems: [] };
-            throw streamErr;
+            if (!isAborted()) throw streamErr;   // a Stop still falls through to the estimate below
         } finally {
             setStream(null);
         }
@@ -456,11 +470,14 @@ async function runResponsesTurn({ oai, userId, model, effort, instructions, user
             acc.outputTokens    += usage.output_tokens || 0;
             acc.cachedTokens    += usage.input_tokens_details?.cached_tokens     || 0;
             acc.reasoningTokens += usage.output_tokens_details?.reasoning_tokens || 0;
-        } else if (!isAborted()) {
-            // no usage = the call's tokens go unbilled — warn loudly
-            console.warn('[chat/responses] a call ended with no usage — tokens for it are NOT billed'
+        } else {
+            // no usage (Stop mid-stream, or an unhandled terminal event) but OpenAI charges the call — estimate
+            acc.inputTokens  += Math.ceil((String(args.instructions || '').length + inputChars(args.input)) / 3.5);
+            acc.outputTokens += Math.ceil((acc.fullText.length - textBefore) / 3.5);
+            if (!isAborted()) console.warn('[chat/responses] a call ended with no usage — billed by estimate'
                 + ` (text so far ${acc.fullText.length} chars). Unhandled terminal event?`);
         }
+        if (isAborted()) return { calls: [], incomplete: null, outputItems: [] };
         return { calls: Object.values(fcalls), incomplete, outputItems };
     }
 
@@ -508,7 +525,8 @@ async function runResponsesTurn({ oai, userId, model, effort, instructions, user
     }
 
     // tool-turn cap hit with no answer: one final call carrying the pending tool outputs (dropping them gives 400)
-    if (!isAborted() && acc.fullText.length === 0 && toolTurn > 0) {
+    // (also when the model only wrote a preamble next to its tool calls)
+    if (!isAborted() && toolTurn >= MAX_TOOL_TURNS) {
         console.warn(`[chat/responses] hit MAX_TOOL_TURNS — forcing a final answer turn`
             + ` (${input.length} context item(s) carried over)`);
         const nudge = { role: 'user', content: 'Based on the tool results above, give the final answer now.' };

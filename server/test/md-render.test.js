@@ -45,3 +45,16 @@ test('code block file name: attached base name + the block language extension', 
     assert.match(ctx2.fn('json'), /^pipekai-code-[\dT-]+\.json$/);
     assert.match(ctx2.fn('code'), /\.txt$/);
 });
+
+// <code> wrappers become ABAP fences only at line start and outside existing fences
+vm.runInContext(md.slice(md.indexOf('    function normalizeModelBlocks'), md.indexOf('    // a "📚 Sources:" line left'))
+    + '\nglobalThis.norm = normalizeModelBlocks;', ctx);
+test('a <code> wrapper on its own line becomes an ABAP fence', () => {
+    assert.match(ctx.norm('Fixed:\n<code>\nWRITE 1.\n</code>'), /```abap\nWRITE 1\.\n```/);
+});
+test('<code> mentioned in a sentence or inside a fence is left alone', () => {
+    const prose = 'Wrap names in `<code>` tags. More text.';
+    assert.strictEqual(ctx.norm(prose), prose);
+    const html = 'See:\n```html\n<code>x</code>\n```\nDone.';
+    assert.strictEqual(ctx.norm(html), html);
+});

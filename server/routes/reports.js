@@ -43,7 +43,7 @@ router.get('/api/cost-by-day', requireAdmin, async (req, res) => {
                   ${filter}
                 GROUP BY r.created_at::date
             )
-            SELECT d.d AS date,
+            SELECT TO_CHAR(d.d, 'YYYY-MM-DD') AS date,
                    COALESCE(a.requests,      0) AS requests,
                    COALESCE(a.input_tokens,  0) AS input_tokens,
                    COALESCE(a.cached_tokens, 0) AS cached_tokens,
@@ -53,7 +53,7 @@ router.get('/api/cost-by-day', requireAdmin, async (req, res) => {
             ORDER BY d.d ASC`;
         const r = await pool.query(q, params);
         const rows = r.rows.map(x => ({
-            date:         x.date instanceof Date ? x.date.toISOString().slice(0, 10) : x.date,
+            date:         x.date,   // text from SQL: a pg DATE parsed in a +07 process lands a day early
             requests:     parseInt(x.requests, 10),
             inputTokens:  parseInt(x.input_tokens, 10),
             cachedTokens: parseInt(x.cached_tokens, 10),
@@ -288,10 +288,16 @@ router.get('/api/transactions/export', requireAdmin, expensiveRateLimiter, async
             fileBase  = `transactions-day-${from}-to-${to}`;
         }
 
+        // pg returns numeric as text; Excel then cannot sum the column
+        for (const r of rows) for (const k of ['amount', 'balance_before', 'balance_after', 'event_count']) {
+            if (r[k] !== null && r[k] !== undefined && r[k] !== '') r[k] = Number(r[k]);
+        }
+
         if (format === 'csv') {
             // CSV with a BOM so Excel opens UTF-8 (Thai names) correctly.
             const esc = (v) => {
                 if (v === null || v === undefined) return '';
+                if (typeof v === 'number') return String(v);   // a negative amount is not a formula
                 let s = String(v);
                 // Excel รันค่าที่ขึ้นต้นด้วย = + - @ tab เป็นสูตร/DDE — นำหน้าด้วย ' ให้เป็นข้อความ
                 if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;

@@ -19,6 +19,16 @@ const skillPrompts          = require('./skill-prompts');
 const promptLib             = require('./lib/prompt');
 const { PROMPT_COMMON_APPENDIX, applyCodePlaceholder, orgStandardsBlock, targetReleaseBlock, answerLanguageBlock } = promptLib;
 const pkg                   = require('./package.json');
+// Express 4 drops a rejected async handler (the request then hangs): pass it to the error middleware.
+// ponytail: patches Express 4's Layer; Express 5 does this itself — delete on upgrade.
+const Layer = require('express/lib/router/layer');
+Layer.prototype.handle_request = function (req, res, next) {
+    if (this.handle.length > 3) return next();
+    try {
+        const out = this.handle(req, res, next);
+        if (out && typeof out.catch === 'function') out.catch(next);
+    } catch (e) { next(e); }
+};
 const app  = express();
 const PORT = process.env.PORT || 3001;
 
@@ -379,6 +389,11 @@ async function gracefulShutdown(signal) {
     _shuttingDown = true;
     console.log(`\n[shutdown] ${signal} received — draining...`);
     logger.info({ signal }, 'shutdown: signal received, draining');
+    // armed first: http close waits for open SSE streams and would never reach a later timer
+    setTimeout(() => {
+        console.warn('[shutdown] forced exit after 5s');
+        process.exit(0);
+    }, 5000).unref();
     // Stop accepting new connections
     if (_httpServer) {
         await new Promise((resolve) => _httpServer.close(() => {
@@ -396,11 +411,6 @@ async function gracefulShutdown(signal) {
         console.warn('[shutdown] pool.end error:', e.message);
         logger.warn({ err: e.message }, 'shutdown: pool.end error');
     }
-    // Hard deadline in case anything hangs
-    setTimeout(() => {
-        console.warn('[shutdown] forced exit after 5s');
-        process.exit(0);
-    }, 5000).unref();
     console.log('[shutdown] bye');
     logger.info('shutdown: bye');
     // Flush pino worker transport before we exit so the final rows land on disk.
@@ -429,6 +439,9 @@ async function boot() {
         await flushLogger();
         process.exit(1);
     }
+    // an eval that was running when the process stopped can never finish
+    await pool.query(`UPDATE tbl_eval_run SET status='failed', error='server restarted', finished_at=NOW()
+                       WHERE status='running'`).catch(e => console.warn('[boot] eval cleanup skipped:', e.message));
 
     // 2. Start HTTP listener
     _httpServer = app.listen(PORT, () => {

@@ -3,7 +3,7 @@
 
 'use strict';
 
-require('dotenv').config();
+require('dotenv').config({ path: require('path').join(__dirname, '.env') });   // works from any directory
 const bcrypt = require('bcrypt');
 const { Pool } = require('pg');
 
@@ -105,7 +105,8 @@ const pool = new Pool({
         console.log(`[reset-admin] ✓ revoked ${killed.rowCount} active session(s)`);
         console.log('');
         // stdout ของ service ถูกเก็บเป็นไฟล์ (nssm) — รหัสจึงพิมพ์ต่อเมื่อสั่ง --show เท่านั้น
-        if (flag('--show')) console.log(`   Login with:  ${USER_TO_RESET} / ${NEW_PASSWORD}`);
+        // a generated password that is never shown locks the account out
+        if (flag('--show') || !arg('--password', null)) console.log(`   Login with:  ${USER_TO_RESET} / ${NEW_PASSWORD}`);
         else console.log(`   Login with:  ${USER_TO_RESET} / (รหัสที่ส่งมาทาง --password; ใช้ --show เพื่อพิมพ์ออกมา)`);
         console.log('   …then change the password immediately.');
     } catch (e) {

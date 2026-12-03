@@ -454,14 +454,16 @@ export default {
     }
     if (listEl) listEl.innerHTML = '<div style="padding:14px;color:var(--text-3);font-size:.8rem">'
       + t('common.loading', '⏳ กำลังโหลด...') + '</div>';
+    if (errEl) errEl.textContent = '';
+    var fail = function (msg) { if (listEl) listEl.innerHTML = ''; if (errEl) errEl.textContent = msg; };
     fetch(BASE + '/api/skill-test-logs' + (verdict ? '?verdict=' + verdict : ''),
         { headers: Auth.authHeaders() })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (!d.ok) { if (errEl) errEl.textContent = d.error || t('err.loadFailed', 'โหลดไม่สำเร็จ'); return; }
+        if (!d.ok) { fail(d.error || t('err.loadFailed', 'โหลดไม่สำเร็จ')); return; }
         self._renderTestHistory(d.rows || [], d.stats || {});
       })
-      .catch(function (e) { if (errEl) errEl.textContent = e.message; });
+      .catch(function (e) { fail(e.message); });
   },
 
   _verdictBadge: function (v) {

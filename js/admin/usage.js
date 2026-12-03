@@ -1,5 +1,5 @@
 // usage.js — Usage analytics + dropdown กลาง + quota requests
-import { escapeHtml, flash, formatDate, formatTHB, hideModal, showModal } from './helpers.js';
+import { escapeHtml, flash, formatDate, formatDateStd, formatTHB, hideModal, showModal } from './helpers.js';
 
 export default {
   // --- Usage Analytics: sticky project filter ('' = everyone) ---
@@ -98,12 +98,11 @@ export default {
       searchEl.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') self._closeDropdown();
         if (e.key === 'Enter') {
-          var first = listEl.querySelector('.dd-item');
-          if (first) {
-            var v = first.getAttribute('data-value');
-            self._closeDropdown();
-            onPick(v, null);
-          }
+          // first real match once something is typed (not the "none / all" entry), through the
+          // same path as a click so the picked item — and its label — reach onPick
+          var items = listEl.querySelectorAll('.dd-item');
+          var pick = (searchEl.value.trim() && allowEmpty && items.length > 1) ? items[1] : items[0];
+          if (pick) pick.dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
         }
       });
     }
@@ -498,8 +497,7 @@ export default {
   _renderQuotaRow: function (r) {
     var statusClass = 'qr-status-badge ' + r.status;
     var rowClass    = 'qr-row' + (r.status === 'pending' ? ' pending' : '');
-    var dt = new Date(r.created_at);
-    var dtStr = dt.toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
+    var dtStr = formatDateStd(r.created_at);
     var actions;
     if (r.status === 'pending') {
       actions =

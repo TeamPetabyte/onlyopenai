@@ -34,13 +34,18 @@ const ICON_DOWNLOAD = '<svg class="ic sm" aria-hidden="true" viewBox="0 0 24 24"
     // Rewrite the model's <analysis> / <code> wrappers into markdown before parsing, so the
     // ABAP is fenced (highlight + copy button). Unclosed tags are handled too.
     function normalizeModelBlocks(text) {
-        let t = String(text);
-        t = t.replace(/<analysis>\s*([\s\S]*?)\s*<\/analysis>/gi, '\n\n$1\n\n');
-        t = t.replace(/<(?:modified\s+)?code>\s*([\s\S]*?)\s*<\/(?:modified\s+)?code>/gi,
-                      '\n\n```abap\n$1\n```\n\n');
-        // opened but never closed → treat the remainder as the code block
-        t = t.replace(/<(?:modified\s+)?code>\s*([\s\S]*)$/i, '\n\n```abap\n$1\n```\n');
-        t = t.replace(/<\/?analysis>/gi, '');
+        // only outside fenced blocks, and only a <code> tag that starts a line: a sentence that
+        // mentions `<code>`, or HTML inside a fence, is the answer's own text
+        const parts = String(text).split(/(^[ \t]*(?:```|~~~)[\s\S]*?^[ \t]*(?:```|~~~)[ \t]*$)/m);
+        const t = parts.map((p, i) => {
+            if (i % 2) return p;   // a fenced block, untouched
+            p = p.replace(/<analysis>\s*([\s\S]*?)\s*<\/analysis>/gi, '\n\n$1\n\n');
+            p = p.replace(/^[ \t]*<(?:modified\s+)?code>\s*([\s\S]*?)\s*<\/(?:modified\s+)?code>/gim,
+                          '\n\n```abap\n$1\n```\n\n');
+            // opened but never closed → treat the remainder as the code block (last part only)
+            if (i === parts.length - 1) p = p.replace(/^[ \t]*<(?:modified\s+)?code>\s*([\s\S]*)$/im, '\n\n```abap\n$1\n```\n');
+            return p.replace(/<\/?analysis>/gi, '');
+        }).join('');
         return sourcesOutsideFence(t);
     }
 

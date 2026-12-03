@@ -38,3 +38,7 @@ test('null clears where the API allows it', () => {
     assert.equal(run(schemas.updateProject, { apiKey: null }).body.apiKey, null);
     assert.equal(run(schemas.dailyCap, { dailyCap: null }).body.dailyCap, null);
 });
+
+test('NUL is stripped from a chat prompt (Postgres TEXT cannot store it)', () => {
+    assert.equal(run(schemas.chat, { prompt: 'a\u0000b' }).body.prompt, 'ab');
+});

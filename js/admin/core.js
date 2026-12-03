@@ -181,7 +181,7 @@ export default {
               return {
                 id: h.id,
                 skillId: h.skill_id,
-                skillName: h.skill_name || h.skillName || '—',
+                skillName: h.skill_name || h.skillName || h.model || '—',   // the admin query has no skill, so show the model
                 skillEmoji: h.skill_emoji || h.skillEmoji || '🤖',
                 prompt: h.prompt || '',
                 response: h.response || '',

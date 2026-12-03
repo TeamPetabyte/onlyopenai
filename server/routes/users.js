@@ -32,6 +32,12 @@ async function blockedByTargetRole(req, targetId) {
     return null;
 }
 
+// a user bound to a missing or deleted project can never chat (project_pool_empty)
+async function projectIsLive(pid) {
+    const r = await pool.query('SELECT 1 FROM tbl_project WHERE project_id = $1 AND is_deleted = FALSE', [pid]);
+    return r.rowCount > 0;
+}
+
 // GET /api/users — admin only; hides soft-deleted
 router.get('/api/users', requireAdmin, async (req, res) => {
     try {
@@ -114,21 +120,27 @@ router.post('/api/users', requireAdmin, validate(schemas.createUser), async (req
     const isStaff = roleId !== 2;
     const projId     = isStaff ? null : (projectId || 'proj_sap_dev');
     const effDailyCap = isStaff ? null : dailyCap;
+    let client;
     try {
+        if (projId && !(await projectIsLive(projId))) return res.json({ ok: false, error: 'Project not found' });
         const hash = await bcrypt.hash(password, BCRYPT_COST);
         // รหัสที่ admin ตั้งให้ user = ชั่วคราว บังคับเปลี่ยนตอน login แรก; staff ยกเว้น
         const mustChangePw = roleId === 2;
-        const r = await pool.query(`
+        // one tx: a failed credits row must not leave a half-made user behind
+        client = await pool.connect();
+        await client.query('BEGIN');
+        const r = await client.query(`
             INSERT INTO tbl_user (project_id, role_id, username, password, name, surname, created_date, acc_status_id, must_change_password, daily_cap)
             VALUES ($1,$2,$3,$4,$5,$6,CURRENT_DATE,1,$7,$8) RETURNING user_id`,
             [projId, roleId, username, hash, name, surname, mustChangePw, effDailyCap]);
         const userId = r.rows[0].user_id;
         // คง tbl_credits ไว้ที่ 0 — บาง join ยังคาดหวังแถว
         if (projId) {
-            await pool.query(`INSERT INTO tbl_credits (user_id, project_id, user_credits) VALUES ($1,$2,0)
+            await client.query(`INSERT INTO tbl_credits (user_id, project_id, user_credits) VALUES ($1,$2,0)
                 ON CONFLICT (user_id) DO NOTHING`,
                 [userId, projId]);
         }
+        await client.query('COMMIT');
         logAdminAction(req, {
             action: 'create_user',
             targetType: 'user',
@@ -137,8 +149,11 @@ router.post('/api/users', requireAdmin, validate(schemas.createUser), async (req
         });
         res.json({ ok: true, id: userId });
     } catch (e) {
+        if (client) await client.query('ROLLBACK').catch(() => {});
         if (e.code === '23505') return res.json({ ok: false, error: 'Username already exists' });
         res.status(500).json({ ok: false, ...safeError(e, req) });
+    } finally {
+        if (client) client.release();
     }
 });
 
@@ -181,7 +196,6 @@ router.put('/api/users/:id', requireAdmin, validate(schemas.updateUser), async (
     const projValue = has('projectId')
         ? (b.projectId === null ? null : b.projectId)
         : undefined;
-    const balanceNum = has('balance') ? b.balance : undefined;
     const accStatusId = has('accStatusId') ? b.accStatusId : undefined;
 
     try {
@@ -194,6 +208,7 @@ router.put('/api/users/:id', requireAdmin, validate(schemas.updateUser), async (
               WHERE u.user_id = $1 AND u.is_deleted = FALSE`, [req.params.id]);
         const before = beforeRows.rows[0] || null;
         if (!before) return res.json({ ok: false, error: 'User not found' });
+        if (projValue && !(await projectIsLive(projValue))) return res.json({ ok: false, error: 'Project not found' });
 
         const sets = [], params = [];
         const addSet = (col, val) => { params.push(val); sets.push(`${col} = $${params.length}`); };
@@ -232,14 +247,6 @@ router.put('/api/users/:id', requireAdmin, validate(schemas.updateUser), async (
             }
         }
 
-        if (balanceNum !== undefined && balanceNum !== null) {
-            // ใช้ project_id หลังอัปเดต — กัน credits ไปเกาะ project เก่า
-            const credProjId = (projValue !== undefined ? projValue : before.project_id) || 'proj_sap_dev';
-            await pool.query(`INSERT INTO tbl_credits (user_id, project_id, user_credits) VALUES ($1,$2,$3)
-                ON CONFLICT (user_id) DO UPDATE SET user_credits=$3`,
-                [req.params.id, credProjId, balanceNum]);
-        }
-
         // Audit only fields that were provided and actually changed.
         const afterSubset = {};
         if (nameChanged && name    !== undefined) afterSubset.name    = name;
@@ -247,7 +254,6 @@ router.put('/api/users/:id', requireAdmin, validate(schemas.updateUser), async (
         if (roleId      !== undefined) afterSubset.role_id       = roleId;
         if (projValue   !== undefined) afterSubset.project_id    = projValue;
         if (accStatusId !== undefined) afterSubset.acc_status_id = accStatusId;
-        if (balanceNum  !== undefined && balanceNum !== null) afterSubset.balance = balanceNum;
         if (b.password) afterSubset.password_reset = true;
 
         const diffBefore = {}, diffAfter = {};

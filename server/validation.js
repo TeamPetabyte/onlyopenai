@@ -46,7 +46,6 @@ const updateUserSchema = z.object({
     name:        displayStr.optional(),
     surname:     displayStr.optional(),
     role:        roleEnum.optional(),
-    balance:     amount.optional(),
     // projectId: string = assign, null = unassign, missing = no change
     projectId:   projectId.nullable().optional(),
     password:    password.optional(),
@@ -104,7 +103,8 @@ const dailyCapSchema = z.object({
 // และราคามาจาก tbl_pricing เท่านั้น — .strip() จะทิ้งค่าที่ client ส่งมาทับ
 const chatSchema = z.object({
     message:   z.string().max(100000).optional(),
-    prompt:    z.string().max(100000).optional(),
+    // NUL cannot be stored in Postgres TEXT — it would roll back the turn's billing
+    prompt:    z.string().max(100000).transform(v => v.replace(/\0/g, '')).optional(),
     threadId:  z.string().max(128).optional(),
     sessionId: z.coerce.number().int().positive().optional(),
     skillId:   z.string().trim().max(64).optional(),

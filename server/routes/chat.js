@@ -42,7 +42,11 @@ const {
     validate,
 } = ctx;
 router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), async (req, res) => {
-    if (!HAS_API_KEY) { res.json({ ok: false, useMock: true, reason: 'no_api_key' }); return; }
+    if (!HAS_API_KEY) {   // the client only reads SSE events
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.end(`data: ${JSON.stringify({ type: 'use_mock', reason: 'no_api_key' })}\n\n`);
+        return;
+    }
 
     // prompt มาจาก tbl_prompt, ราคาจาก tbl_pricing — ไม่รับจาก body
     const { prompt, useRouter = true, sessionId, skillId, model: bodyModel, effort: bodyEffort, regenerate } = req.body;
@@ -67,6 +71,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
 
     // มี sessionId = เช็คเจ้าของก่อน stream (กัน 401 กลาง SSE); ไม่มี = สร้างใหม่ผูก userId
     let chatSessionId = null;
+    let regenFrom = null;   // message_id of the stored turn this request redoes
     try {
         const uid = req.session && req.session.userId;
         if (uid) {
@@ -83,18 +88,13 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                 }
                 chatSessionId = n;
                 if (regenerate) {
-                    // drop the turn being redone, so it's neither replayed as history nor stored twice
-                    // (its billing row in tbl_response stays)
-                    const del = await pool.query(
-                        `DELETE FROM tbl_chat_message
-                          WHERE session_id = $1
-                            AND message_id >= (SELECT MAX(message_id) FROM tbl_chat_message
-                                                WHERE session_id = $1 AND role = 'user')`, [n]);
-                    if (del.rowCount) {
-                        await pool.query(
-                            `UPDATE tbl_chat_session SET message_count = GREATEST(0, message_count - $1)
-                              WHERE session_id = $2`, [del.rowCount, n]);
-                    }
+                    // only when the last stored question IS this prompt: a turn that failed before it
+                    // was saved has nothing to replace, and the turn before it must survive.
+                    // The delete itself waits for the billing tx, so a failed redo keeps the old answer.
+                    const last = await pool.query(
+                        `SELECT message_id, content FROM tbl_chat_message
+                          WHERE session_id = $1 AND role = 'user' ORDER BY message_id DESC LIMIT 1`, [n]);
+                    if (last.rows[0] && last.rows[0].content === prompt) regenFrom = last.rows[0].message_id;
                 }
             } else {
                 const title = String(prompt).replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat';
@@ -117,7 +117,8 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
             const h = await pool.query(
                 `SELECT role, content FROM tbl_chat_message
                   WHERE session_id=$1 AND role IN ('user','assistant')
-                  ORDER BY message_id`, [chatSessionId]);
+                    AND ($2::bigint IS NULL OR message_id < $2)
+                  ORDER BY message_id`, [chatSessionId, regenFrom]);
             chatHistory = buildChatContext(h.rows, prompt).history;
         } catch (e) {
             console.warn('[chat] history load skipped:', e.message);
@@ -246,6 +247,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
         // a failure after OpenAI already charged (tool call 2 times out, a later stream dies)
         // still bills and saves what was used; only a failure before any usage takes the error path
         let turnErr = null;
+        let ccCalls = 0;   // Chat Completions calls opened (the Responses path counts in acc.apiCalls)
         try {
             if (modelPath === 'responses') {
                 await runResponsesTurn({
@@ -292,6 +294,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                 }
                 // 401 from project key → fall back to global key; drop temperature if the model rejects it.
                 let stream;
+                ccCalls++;
                 try {
                     stream = await oai.chat.completions.create(streamArgs);
                 } catch (e) {
@@ -313,6 +316,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                 let pendingToolCalls = [];
                 let finishReason    = null;
                 let turnText        = '';   // this API call's text only (for continuation re-prompts)
+                let sawUsage        = false;
 
                 try {
                     for await (const chunk of stream) {
@@ -337,6 +341,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                         }
 
                         if (chunk.usage) {
+                            sawUsage = true;
                             inputTokens     += chunk.usage.prompt_tokens     || 0;
                             outputTokens    += chunk.usage.completion_tokens || 0;
                             cachedTokens    += chunk.usage.prompt_tokens_details?.cached_tokens         || 0;
@@ -345,10 +350,14 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                     }
                 } catch (streamErr) {
                     // APIUserAbortError on controller.abort() is a clean user Stop, not a failure.
-                    if (clientAborted) break;
-                    throw streamErr;
+                    if (!clientAborted) throw streamErr;
                 } finally {
                     currentOpenAIStream = null;
+                    // a call cut short (Stop) reports no usage but OpenAI still charges it — estimate
+                    if (!sawUsage) {
+                        inputTokens  += Math.ceil(messages.reduce((n, m) => n + String(m.content || '').length, 0) / 3.5);
+                        outputTokens += Math.ceil(turnText.length / 3.5);
+                    }
                 }
                 lastFinishReason = finishReason;
 
@@ -392,7 +401,7 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
             }
 
             // ครบ tool turns แต่ยังไม่มีคำตอบ → ยิงปิดท้าย tool_choice:'none' กันหน้าเปล่า
-            if (!clientAborted && fullText.length === 0 && lastFinishReason === 'tool_calls') {
+            if (!clientAborted && toolTurn >= MAX_TOOL_TURNS && lastFinishReason === 'tool_calls') {
                 console.warn(`[chat] hit MAX_TOOL_TURNS (${MAX_TOOL_TURNS}) with no answer yet — forcing a final turn`);
                 const finalArgs = {
                     model: reqModel, stream: true, max_completion_tokens: 3000,
@@ -450,10 +459,18 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
             console.error('[chat] turn failed mid-way, billing what was used:', e.message);
         }
 
+        // Stop before any model call: OpenAI charged nothing, so neither do we, and nothing is saved
+        if (!turnErr && !(acc.apiCalls || ccCalls)) {
+            sendEvent({ type: 'done', inputTokens: 0, outputTokens: 0, cost: 0, durationMs: Date.now() - startTime,
+                        detectedSkill, sessionId: chatSessionId, stopped: clientAborted });
+            if (!res.writableEnded) res.end();
+            return;
+        }
         if (inputTokens === 0) {
             inputTokens  = Math.ceil((prompt.length + finalSystemPrompt.length) / 3.5);
             outputTokens = Math.ceil(fullText.length / 3.5);
         }
+        fullText = fullText.replace(/\0/g, '');   // Postgres TEXT rejects NUL and would roll the billing back
 
         const durationMs = Date.now() - startTime;
         // ราคาจาก tbl_pricing เท่านั้น; ไม่มีแถว = default ฝั่ง server (ห้ามรับ rate จาก body)
@@ -561,6 +578,14 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                     // skill_id = ตัวที่ตอบ; skills_used = ทุกตัวที่ความรู้ถึงโมเดล (NULL เมื่อไม่มี)
                     const skillsUsed = [skillId, ...supportingSkillIds].filter(Boolean).join(',') || null;
                     {
+                        if (regenFrom) {   // the redone turn goes only now that its replacement is being saved
+                            const del = await client.query(
+                                `DELETE FROM tbl_chat_message WHERE session_id = $1 AND message_id >= $2`,
+                                [chatSessionId, regenFrom]);
+                            await client.query(
+                                `UPDATE tbl_chat_session SET message_count = GREATEST(0, message_count - $1)
+                                  WHERE session_id = $2`, [del.rowCount, chatSessionId]);
+                        }
                         await client.query(
                             `INSERT INTO tbl_chat_message
                                 (session_id, role, content, input_tokens, output_tokens, cost, model, skill_id, skills_used)
@@ -581,83 +606,83 @@ router.post('/api/chat', requireAuth, chatRateLimiter, validate(schemas.chat), a
                                  updated_at    = NOW()
                              WHERE session_id = $2`,
                             [cost || 0, chatSessionId]);
+                    }
+                }
 
-                        // rollup 1 แถวต่อ (วัน,user) — รายละเอียดต่อ model/session อยู่ใน tbl_chat_message
-                        if (projectId) {
-                            // วันตาม Asia/Bangkok จาก DB — เที่ยงคืนไทย ไม่ใช่ UTC
-                            const dateRow = await client.query(
-                                `SELECT (NOW() AT TIME ZONE 'Asia/Bangkok')::date AS d`);
-                            const usageDate = dateRow.rows[0].d;
-                            // cost ฝั่งเรา (จ่าย OpenAI) จากแถว pricing; ไม่มีแถว = 0 ห้ามล้มการเขียนแชท
-                            const priceRow = await client.query(
-                                `SELECT input_cost, output_cost, cached_cost
-                                 FROM tbl_pricing
-                                 WHERE model = $1
-                                   AND effective_from <= NOW()
-                                   AND (effective_to IS NULL OR effective_to > NOW())
-                                 ORDER BY effective_from DESC LIMIT 1`,
-                                [reqModel]);
-                            const pr = priceRow.rows[0] || { input_cost: 0, output_cost: 0, cached_cost: 0 };
-                            const inT = inputTokens || 0;
-                            const outT = outputTokens || 0;
-                            const cachedT = cachedTokens || 0;
-                            const reasonT = reasoningTokens || 0;
-                            const turnOpenAICost =
-                                  ((inT - cachedT) / 1000) * Number(pr.input_cost  || 0)
-                                + (cachedT          / 1000) * Number(pr.cached_cost || pr.input_cost || 0)
-                                + (outT             / 1000) * Number(pr.output_cost || 0);
+                // outside the session block: a turn whose session could not be created still counts toward the daily cap
+                // rollup 1 แถวต่อ (วัน,user) — รายละเอียดต่อ model/session อยู่ใน tbl_chat_message
+                if (projectId) {
+                    // วันตาม Asia/Bangkok จาก DB — เที่ยงคืนไทย ไม่ใช่ UTC
+                    const dateRow = await client.query(
+                        `SELECT (NOW() AT TIME ZONE 'Asia/Bangkok')::date AS d`);
+                    const usageDate = dateRow.rows[0].d;
+                    // cost ฝั่งเรา (จ่าย OpenAI) จากแถว pricing; ไม่มีแถว = 0 ห้ามล้มการเขียนแชท
+                    const priceRow = await client.query(
+                        `SELECT input_cost, output_cost, cached_cost
+                         FROM tbl_pricing
+                         WHERE model = $1
+                           AND effective_from <= NOW()
+                           AND (effective_to IS NULL OR effective_to > NOW())
+                         ORDER BY effective_from DESC LIMIT 1`,
+                        [reqModel]);
+                    const pr = priceRow.rows[0] || { input_cost: 0, output_cost: 0, cached_cost: 0 };
+                    const inT = inputTokens || 0;
+                    const outT = outputTokens || 0;
+                    const cachedT = cachedTokens || 0;
+                    const reasonT = reasoningTokens || 0;
+                    const turnOpenAICost =
+                          ((inT - cachedT) / 1000) * Number(pr.input_cost  || 0)
+                        + (cachedT          / 1000) * Number(pr.cached_cost || pr.input_cost || 0)
+                        + (outT             / 1000) * Number(pr.output_cost || 0);
 
-                            const upRes = await client.query(
-                                `INSERT INTO tbl_daily_usage
-                                    (usage_date, user_id, project_id,
-                                     input_tokens, cached_tokens, output_tokens, reasoning_tokens,
-                                     request_count, total_cost, total_price)
-                                 VALUES ($1, $2, $3,
-                                         $4, $5, $6, $7,
-                                         1, $8, $9)
-                                 ON CONFLICT (usage_date, user_id)
-                                 DO UPDATE SET
-                                     project_id       = EXCLUDED.project_id,
-                                     input_tokens     = tbl_daily_usage.input_tokens     + EXCLUDED.input_tokens,
-                                     cached_tokens    = tbl_daily_usage.cached_tokens    + EXCLUDED.cached_tokens,
-                                     output_tokens    = tbl_daily_usage.output_tokens    + EXCLUDED.output_tokens,
-                                     reasoning_tokens = tbl_daily_usage.reasoning_tokens + EXCLUDED.reasoning_tokens,
-                                     request_count    = tbl_daily_usage.request_count    + 1,
-                                     total_cost       = tbl_daily_usage.total_cost       + EXCLUDED.total_cost,
-                                     total_price      = tbl_daily_usage.total_price      + EXCLUDED.total_price,
-                                     last_updated_at  = NOW()
-                                 RETURNING total_price AS spent_after`,
-                                [usageDate, userId, projectId,
-                                 inT, cachedT, outT, reasonT,
-                                 turnOpenAICost, cost || 0]);
+                    const upRes = await client.query(
+                        `INSERT INTO tbl_daily_usage
+                            (usage_date, user_id, project_id,
+                             input_tokens, cached_tokens, output_tokens, reasoning_tokens,
+                             request_count, total_cost, total_price)
+                         VALUES ($1, $2, $3,
+                                 $4, $5, $6, $7,
+                                 1, $8, $9)
+                         ON CONFLICT (usage_date, user_id)
+                         DO UPDATE SET
+                             project_id       = EXCLUDED.project_id,
+                             input_tokens     = tbl_daily_usage.input_tokens     + EXCLUDED.input_tokens,
+                             cached_tokens    = tbl_daily_usage.cached_tokens    + EXCLUDED.cached_tokens,
+                             output_tokens    = tbl_daily_usage.output_tokens    + EXCLUDED.output_tokens,
+                             reasoning_tokens = tbl_daily_usage.reasoning_tokens + EXCLUDED.reasoning_tokens,
+                             request_count    = tbl_daily_usage.request_count    + 1,
+                             total_cost       = tbl_daily_usage.total_cost       + EXCLUDED.total_cost,
+                             total_price      = tbl_daily_usage.total_price      + EXCLUDED.total_price,
+                             last_updated_at  = NOW()
+                         RETURNING total_price AS spent_after`,
+                        [usageDate, userId, projectId,
+                         inT, cachedT, outT, reasonT,
+                         turnOpenAICost, cost || 0]);
 
-                            // bonus ลดเฉพาะส่วนที่เกิน cap ของ turn นี้ — ข้ามวันได้ถูกโดยไม่ต้องมี cron
-                            const turnCost = Number(cost || 0);
-                            if (turnCost > 0) {
-                                const capRow = await client.query(
-                                    `SELECT daily_cap, COALESCE(bonus_balance,0) AS bonus_balance
-                                       FROM tbl_user WHERE user_id = $1`, [userId]);
-                                const capVal = capRow.rows[0]?.daily_cap;
-                                const curBonus = parseFloat(capRow.rows[0]?.bonus_balance) || 0;
-                                // Only meaningful when a cap exists AND bonus remains.
-                                if (capVal !== null && capVal !== undefined && curBonus > 0) {
-                                    const base = parseFloat(capVal);
-                                    const spentAfter  = parseFloat(upRes.rows[0].spent_after) || 0;
-                                    const spentBefore = Math.max(0, spentAfter - turnCost);
-                                    const overBefore = Math.max(0, spentBefore - base);
-                                    const overAfter  = Math.max(0, spentAfter  - base);
-                                    const consume = Math.min(curBonus, overAfter - overBefore);
-                                    if (consume > 0) {
-                                        await client.query(
-                                            `UPDATE tbl_user
-                                                SET bonus_balance = GREATEST(0, COALESCE(bonus_balance,0) - $1)
-                                              WHERE user_id = $2`,
-                                            [consume, userId]);
-                                    }
-                                }
+                    // bonus ลดเฉพาะส่วนที่เกิน cap ของ turn นี้ — ข้ามวันได้ถูกโดยไม่ต้องมี cron
+                    const turnCost = Number(cost || 0);
+                    if (turnCost > 0) {
+                        const capRow = await client.query(
+                            `SELECT daily_cap, COALESCE(bonus_balance,0) AS bonus_balance
+                               FROM tbl_user WHERE user_id = $1`, [userId]);
+                        const capVal = capRow.rows[0]?.daily_cap;
+                        const curBonus = parseFloat(capRow.rows[0]?.bonus_balance) || 0;
+                        // Only meaningful when a cap exists AND bonus remains.
+                        if (capVal !== null && capVal !== undefined && curBonus > 0) {
+                            const base = parseFloat(capVal);
+                            const spentAfter  = parseFloat(upRes.rows[0].spent_after) || 0;
+                            const spentBefore = Math.max(0, spentAfter - turnCost);
+                            const overBefore = Math.max(0, spentBefore - base);
+                            const overAfter  = Math.max(0, spentAfter  - base);
+                            const consume = Math.min(curBonus, overAfter - overBefore);
+                            if (consume > 0) {
+                                await client.query(
+                                    `UPDATE tbl_user
+                                        SET bonus_balance = GREATEST(0, COALESCE(bonus_balance,0) - $1)
+                                      WHERE user_id = $2`,
+                                    [consume, userId]);
                             }
                         }
-
                     }
                 }
 

@@ -131,3 +131,30 @@ test('responses turn: คำตอบที่ถูกตัดจะขอต�
     assert.equal(second.length, 3, 'user เดิม + message ที่ถูกตัด + คำสั่งให้เขียนต่อ');
     assert.match(second[2].content, /Continue exactly where you left off/);
 });
+
+test('responses turn: Stop กลาง call หลัง tool call — call ที่ถูกตัดยังถูกคิดเงินแบบประมาณ', async () => {
+    let aborted = false;
+    const oai = fakeClient([TURNS[0], [{ type: 'response.output_text.delta', delta: 'x'.repeat(700) }]]);
+    const acc = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, fullText: '' };
+    await runResponsesTurn({
+        oai, userId: 1, model: 'gpt-6.1-sol', effort: 'low', instructions: 'i'.repeat(350), userPrompt: 'hi',
+        history: [], tools: [], acc, setStream() {}, release: null,
+        sendEvent(ev) { if (ev.type === 'chunk') aborted = true; },   // user presses Stop on the first text
+        isAborted: () => aborted,
+    });
+    assert.ok(acc.inputTokens > 100 + 100, 'call 2 input estimated on top of call 1');
+    assert.strictEqual(acc.outputTokens, 20 + 200);
+});
+
+test('responses turn: ครบโควตา tool แล้วมีแค่ประโยคนำ — ยังบังคับให้ตอบจริง', async () => {
+    const withPreamble = [{ type: 'response.output_text.delta', delta: 'checking… ' }, ...TURNS[0]];
+    const oai = fakeClient([withPreamble, withPreamble, withPreamble, TURNS[1]]);
+    const acc = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0, fullText: '' };
+    await runResponsesTurn({
+        oai, userId: 1, model: 'gpt-6.1-sol', effort: 'low', instructions: 'sys', userPrompt: 'hi',
+        history: [], tools: [], acc, sendEvent() {}, setStream() {}, release: null, isAborted: () => false,
+    });
+    assert.strictEqual(oai.seen.length, 4);
+    assert.strictEqual(oai.seen[3].tool_choice, 'none');
+    assert.match(acc.fullText, /คำตอบสุดท้าย$/);
+});

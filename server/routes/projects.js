@@ -47,6 +47,7 @@ router.get('/api/projects', requireAuth, async (req, res) => {
                 // หน้า chat ใช้แค่ชื่อโครงการ — ยอดเงินอ่านจาก /api/quota-status
                 return { id: p.id, name: p.name, description: p.description,
                          input_rate: p.input_rate, output_rate: p.output_rate,
+                         target_release: p.target_release,
                          created_at: p.created_at, has_api_key: looksReal };
             }
             return {
@@ -68,10 +69,12 @@ router.post('/api/projects', requireAdmin, validate(schemas.createProject), asyn
     const outRate = outputRate !== undefined ? outputRate : 1.50;
     const credLim = creditLimit !== undefined ? creditLimit : 0;
 
+    // encrypt first: a bad ENCRYPTION_KEY must fail before an OpenAI project is created, not after
+    const keyToStore = apiKey ? cryptoStore.encrypt(apiKey) : null;
+
     // สร้างเฉพาะ OpenAI project — ไม่ mint SA/key อัตโนมัติ (admin วาง key เองทีหลัง)
     let openaiProjectId = null;
     let openaiServiceAccountId = null;
-    let openaiKey = null;
     let openaiError = null;
 
     if (openaiAdmin.isEnabled()) {
@@ -90,10 +93,6 @@ router.post('/api/projects', requireAdmin, validate(schemas.createProject), asyn
     const pid = openaiProjectId
         || projectId
         || ('proj_' + slug + '_' + Date.now().toString(36));
-
-    // key ที่เขียน: ของที่ admin วาง หรือ NULL — เข้ารหัสก่อน INSERT เสมอ
-    const rawKey = openaiKey || apiKey || null;
-    const keyToStore = rawKey ? cryptoStore.encrypt(rawKey) : null;
 
     try {
         const syncedAtSql = openaiProjectId ? 'NOW()' : 'NULL';
@@ -180,7 +179,7 @@ router.put('/api/projects/:id', requireAdmin, validate(schemas.updateProject), a
                 output_rate       = COALESCE($5, output_rate),
                 credit_limit      = COALESCE($6, credit_limit),
                 target_release    = COALESCE($8, target_release)
-             WHERE project_id = $7`,
+             WHERE project_id = $7 AND is_deleted = FALSE`,
             [name || null, apiKeyParam, description ?? null,
              (inputRate  !== undefined ? parseFloat(inputRate)  : null),
              (outputRate !== undefined ? parseFloat(outputRate) : null),
@@ -325,7 +324,7 @@ router.put('/api/projects/:id/topup', requireAdmin, validate(schemas.topup), asy
                  top_up_date, top_up_time, user_id)
              VALUES ($1, $2, $3, CURRENT_DATE, NOW(), $4)
              ON CONFLICT (project_id) DO UPDATE SET
-                project_credits        = EXCLUDED.project_credits,
+                project_credits        = tbl_balance.project_credits + $5,
                 project_credits_amount = tbl_balance.project_credits_amount + $5,
                 top_up_date            = CURRENT_DATE,
                 top_up_time            = NOW(),

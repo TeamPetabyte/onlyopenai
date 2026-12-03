@@ -36,8 +36,7 @@ async function getSession(token) {
          JOIN tbl_user u ON s.user_id = u.user_id
          JOIN tbl_user_role ro ON u.role_id = ro.role_id
          WHERE s.token = $1 AND s.expires_at > NOW() AND u.is_deleted = FALSE
-           AND u.acc_status_id = 1
-           AND (u.locked_until IS NULL OR u.locked_until <= NOW())`,
+           AND u.acc_status_id = 1`,   // locked_until gates login only: wrong guesses by someone else must not end a live session
         [token]
     );
     if (r.rows.length === 0) return null;

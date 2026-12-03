@@ -104,7 +104,7 @@ async function getActivePricing(model, fallback = {}) {
     const fallbackOutput = Number(fallback.outputRate ?? 1.50);
     const active = {
         inputPrice:  Number(row?.input_price  ?? fallbackInput),
-        cachedPrice: Number(row?.cached_price ?? fallbackInput * 0.5),
+        cachedPrice: Number(row?.cached_price ?? Number(row?.input_price ?? fallbackInput) * 0.5),
         outputPrice: Number(row?.output_price ?? fallbackOutput),
         fromDb: !!row,
     };

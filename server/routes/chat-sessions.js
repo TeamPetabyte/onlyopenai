@@ -8,6 +8,7 @@ const {
     pool,
     requireAuth,
     safeError,
+    skillPrompts,
 } = ctx;
 
 // ทุก endpoint ยึด owner จาก req.session.userId เท่านั้น — ไม่เชื่อ userId จาก query/body (กัน IDOR)
@@ -109,6 +110,10 @@ router.get('/api/chat/sessions/:id', requireAuth, async (req, res) => {
                 isFavorite: !!sess.is_favorite,
             },
             messages: m.rows,
+            // id → label, so a reloaded chat shows the skill's name like the live one did
+            skillLabels: Object.fromEntries(
+                [...new Set(m.rows.flatMap(x => [x.skill_id, ...String(x.skills_used || '').split(',')]).filter(Boolean))]
+                    .map(id => [id, skillPrompts.getSkill(id)?.label || id])),
         });
     } catch (e) { res.status(500).json({ ok: false, ...safeError(e, req) }); }
 });

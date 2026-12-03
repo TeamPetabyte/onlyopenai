@@ -3,6 +3,8 @@
 -- printed the program six times inside tags; the shared "Answer format for a code fix"
 -- is now the only format. Touches only an <output_format> block that OPENS with <analysis>
 -- (any skill, including ones a trainer made); the rest of each prompt is untouched.
+-- The first quantifier is non-greedy on purpose: Postgres takes greediness from it, and a greedy
+-- one would swallow everything up to the LAST </output_format> in the prompt.
 -- History row first; a no-op where the template is already gone.
 
 INSERT INTO tbl_prompt_history (prompt_id, action, label, description, content, changed_by)
@@ -13,7 +15,7 @@ SELECT id, 'update', label, description, content, 'phase66-003'
 
 UPDATE tbl_prompt
    SET content = regexp_replace(content,
-           '<output_format>\s*<analysis>.*?</output_format>',
+           '<output_format>\s*?<analysis>.*?</output_format>',
            $q$<output_format>
 Follow the "Answer format for a code fix" section: a short summary, then "⚠️ Needs your decision" if there is anything to ask, then ONE fenced ```abap block with the complete corrected file. No <analysis> or <code> tags.
 </output_format>$q$),

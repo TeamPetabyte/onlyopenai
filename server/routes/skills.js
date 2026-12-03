@@ -82,8 +82,7 @@ router.post('/api/skills', requireTrainer, async (req, res) => {
         logAdminAction(req, {
             action: result.created ? 'create_skill_prompt' : 'update_skill_prompt',
             targetType: 'skill',
-            targetId: result.skill.id,
-            extra: { label: result.skill.label, contentLength: result.skill.content.length },
+            extra: { skillId: result.skill.id, label: result.skill.label, contentLength: result.skill.content.length },
         });
         res.json({ ok: true, created: result.created, status: skillPrompts.getStatus() });
     } catch (e) {
@@ -101,7 +100,7 @@ router.delete('/api/skills/:id', requireTrainer, async (req, res) => {
         logAdminAction(req, {
             action: 'delete_skill_prompt',
             targetType: 'skill',
-            targetId: result.deleted,
+            extra: { skillId: result.deleted },   // target_id is an integer column
         });
         res.json({ ok: true, status: skillPrompts.getStatus() });
     } catch (e) {

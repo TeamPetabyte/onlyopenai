@@ -28,13 +28,8 @@ export function jsArg(v) {
   return escapeHtml(String(v === null || v === undefined ? '' : v)
     .replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
-export function formatDate(iso) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('th-TH', {
-    day: '2-digit', month: '2-digit', year: '2-digit',
-    hour: '2-digit', minute: '2-digit'
-  });
-}
+// one date format on every admin table (th-TH gave Buddhist-era years next to CE ones)
+export function formatDate(iso) { return formatDateStd(iso); }
 // เดา tone จาก emoji นำหน้า — คนลืมส่ง type 'error' บ่อยจน toast แดงกลายเป็นเขียว
 export function flash(msg, type) {
   var s = String(msg || '');

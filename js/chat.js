@@ -56,6 +56,10 @@ const ICON = {
             addUsageEntry(entry) {
                 entry.id = Date.now(); entry.timestamp = new Date().toISOString();
                 this.usageHistory.unshift(entry);
+                if (this.usageTotals) {
+                    this.usageTotals.requests++; this.usageTotals.cost += entry.cost || 0;
+                    this.usageTotals.tokens += (entry.inputTokens || 0) + (entry.outputTokens || 0);
+                }
                 if (this.usageHistory.length > 200) this.usageHistory = this.usageHistory.slice(0, 200);
                 this.balance = Math.max(0, this.balance - (entry.cost || 0)); this.save();
                 // เงินจริงคิดฝั่ง server ใน /api/chat ที่เดียว — ตรงนี้เป็นแค่ UI
@@ -169,6 +173,7 @@ const ICON = {
                             prompt: h.prompt, response: h.response, inputTokens: h.input_tokens, outputTokens: h.output_tokens,
                             cost: parseFloat(h.cost), durationMs: h.duration_ms, timestamp: h.created_at
                         }));
+                        State.usageTotals = d.totals || null;   // the list is the newest 100 only
                         State.save();
                     } else if (!d.ok) { initHadError = true; }
                 } catch { initHadError = true; }
@@ -259,10 +264,14 @@ const ICON = {
             loadSession(sessionId);
         }
 
+        let loadToken = 0;
         async function loadSession(sessionId) {
             if (State.isRunning) { showToast(t('u.err.pleaseWait'), 'error'); return; }
             toggleSidebar(false);
+            const token = ++loadToken;
             const res = await apiGetSession(sessionId);
+            // a message sent, or another chat clicked, while this one was loading wins
+            if (State.isRunning || token !== loadToken) return;
             if (!res) { showToast(t('u.err.sessionNotFound'), 'error'); return; }
 
             // BIGINT มาเป็น string — coerce ให้เทียบกับ Number จาก apiLoadSessions ได้
@@ -275,6 +284,7 @@ const ICON = {
                 }
             } catch (_) { }
 
+            State.skillLabels = res.skillLabels || {};
             State.currentMessages = (res.messages || []).map(m => ({
                 role:         m.role,
                 content:      m.content,
@@ -340,7 +350,7 @@ const ICON = {
                         const others = (msg.skillsUsed || []).filter(x => x !== msg.skillId);
                         // label ไม่ใช่ raw id; id เป็น fallback เมื่อ catalog ไม่รู้จัก
                         const skillLabel = (id) =>
-                            (PRICING.skills.find(x => x.id === id) || {}).name || id;
+                            (State.skillLabels || {})[id] || (PRICING.skills.find(x => x.id === id) || {}).name || id;
                         sb.innerHTML = ICON.sparkle;
                         sb.appendChild(document.createTextNode(msg.skillId
                             ? t('chat.skillMatched', 'ใช้ Skill') + ': ' + skillLabel(msg.skillId)
@@ -348,7 +358,7 @@ const ICON = {
                         if (others.length) {
                             const extra = document.createElement('span');
                             extra.className = 'skill-badge-src';
-                            extra.textContent = ' + ' + others.join(', ');
+                            extra.textContent = ' + ' + others.map(skillLabel).join(', ');
                             sb.appendChild(extra);
                         }
                         div.insertBefore(sb, bubble);
@@ -542,7 +552,7 @@ const ICON = {
             if (!blob) { showToast(t('u.sess.exportFailed'), 'error'); return; }
             const url = URL.createObjectURL(blob);
             const sess = State.sessions.find(s => s.id === sessionId);
-            const safe = (sess?.title || 'chat').replace(/[^\w-]+/g, '_').slice(0, 60) || 'chat';
+            const safe = (sess?.title || 'chat').replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_').slice(0, 60) || 'chat';
             const a = document.createElement('a');
             a.href = url; a.download = safe + '.md';
             document.body.appendChild(a); a.click(); a.remove();
@@ -685,11 +695,13 @@ const ICON = {
             if (!regen) { inputEl.value = ''; inputEl.style.height = 'auto'; }
 
             // prompt = what the model got (file included), kept for Regenerate
-            const userMsg = { role: 'user', content: displayText, prompt, uploadedName, timestamp: new Date().toISOString() };
+            const userMsg = { role: 'user', content: prompt, prompt, uploadedName, timestamp: new Date().toISOString() };
             State.currentMessages.push(userMsg);
 
             const area = document.getElementById('chat-area');
             const emptyEl = document.getElementById('chat-empty'); if (emptyEl) emptyEl.remove();
+            // Regenerate always redoes the last turn, so only the last answer may offer it
+            area.querySelectorAll('.msg-action-regen').forEach(b => b.remove());
             const userDiv = document.createElement('div'); userDiv.className = 'chat-msg user';
             userDiv.innerHTML = userBubbleHtml(prompt);
             area.appendChild(userDiv); area.scrollTop = area.scrollHeight;
@@ -1289,6 +1301,8 @@ const ICON = {
 
         async function regenerateLast() {
             if (State.isRunning) return;
+            // checked here too: sendMessage's own check comes after the turn is already popped off the screen
+            if (State.balance <= 0) { showToast(t('u.err.creditDepletedContactAdmin'), 'error'); return; }
             const msgs = State.currentMessages;
             let lastUserIdx = -1;
             for (let i = msgs.length - 1; i >= 0; i--) {
@@ -1315,9 +1329,11 @@ const ICON = {
         function openUsage() {
             document.getElementById('user-dropdown').classList.remove('open');
             document.getElementById('usage-balance').textContent = '฿ ' + State.balance.toFixed(2);
-            document.getElementById('usage-requests').textContent = State.usageHistory.length;
-            const tokens = State.usageHistory.reduce((s, h) => s + (h.inputTokens || 0) + (h.outputTokens || 0), 0);
-            const cost = State.usageHistory.reduce((s, h) => s + (h.cost || 0), 0);
+            // server totals when it sent them; the local list holds only the newest entries
+            const T = State.usageTotals;
+            document.getElementById('usage-requests').textContent = T ? T.requests : State.usageHistory.length;
+            const tokens = T ? T.tokens : State.usageHistory.reduce((s, h) => s + (h.inputTokens || 0) + (h.outputTokens || 0), 0);
+            const cost = T ? T.cost : State.usageHistory.reduce((s, h) => s + (h.cost || 0), 0);
             document.getElementById('usage-tokens').textContent = tokens.toLocaleString();
             document.getElementById('usage-cost').textContent = '฿ ' + cost.toFixed(2);
             document.getElementById('usage-modal').classList.add('open');

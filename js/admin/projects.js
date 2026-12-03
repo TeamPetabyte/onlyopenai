@@ -8,8 +8,10 @@ export default {
     var container = document.getElementById('project-list');
     if (container) container.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-3);font-size:.85rem">' + t('common.loadingProjectsDb', '⏳ กำลังโหลด projects จาก DB...') + '</div>';
     // Always pull fresh from DB so create/edit/delete reflect immediately
-    this.fetchProjectsFromDB().then(function (projects) {
-      self._renderProjectsHtml(projects, container);
+    // users too: the member counts on each card come from them, and a reload on this page has none cached
+    Promise.all([this.fetchProjectsFromDB(), this.fetchUsersFromDB()]).then(function (r) {
+      self._cachedDBUsers = r[1] || [];
+      self._renderProjectsHtml(r[0], container);
     });
   },
 

@@ -7,6 +7,7 @@ const {
     pool,
     PRICING_COST_EXPR,
     PRICING_LATERAL_JOIN,
+    PRICING_PRICE_EXPR_RAW,
     requireAdmin,
     requireAuth,
     safeError,
@@ -52,7 +53,19 @@ router.get('/api/history', requireAuth, async (req, res) => {
                 WINDOW w AS (PARTITION BY r.user_id ORDER BY r.created_at DESC)
                 ORDER BY r.created_at DESC`);
         }
-        res.json({ ok: true, history: r.rows });
+        // the list is capped; the usage summary needs the real totals
+        let totals;
+        if (userId) {
+            const t = await pool.query(`
+                SELECT COUNT(*) AS requests,
+                       COALESCE(SUM(r.input_tokens + r.output_tokens), 0) AS tokens,
+                       ROUND(COALESCE(SUM(${PRICING_PRICE_EXPR_RAW}), 0)::numeric, 2) AS cost
+                FROM tbl_response r
+                ${PRICING_LATERAL_JOIN}
+                WHERE r.user_id = $1`, [userId]);
+            totals = { requests: Number(t.rows[0].requests), tokens: Number(t.rows[0].tokens), cost: Number(t.rows[0].cost) };
+        }
+        res.json({ ok: true, history: r.rows, totals });
     } catch (e) { res.status(500).json({ ok: false, ...safeError(e, req) }); }
 });
 

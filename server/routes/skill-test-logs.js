@@ -28,7 +28,9 @@ router.post('/api/skill-test-logs/:logId/verdict', requireTrainer, async (req, r
         const upd = await pool.query(
             `UPDATE tbl_skill_test_log
                 SET verdict=$1, corrected_answer=$2, verdict_note=$3, category=$4,
-                    judged_by=$5, judged_at=NOW()
+                    judged_by=$5, judged_at=NOW(),
+                    -- an eval case needs a right answer: its own, or a correction
+                    is_eval_case = is_eval_case AND ($1 = 'correct' OR $2::text IS NOT NULL)
               WHERE log_id=$6
               RETURNING log_id, skill_id, verdict, judged_at`,
             [verdict, correctedAnswer, note, category, req.session.userId, logId]);

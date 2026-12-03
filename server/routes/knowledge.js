@@ -14,7 +14,6 @@ const {
     KNOWLEDGE_DIR,
     openai,
     requireAdmin,
-    requireAuth,
     safeError,
 } = ctx;
 const multer = require('multer');
@@ -24,7 +23,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100
 const KNOWLEDGE_EXT_LIST = '.txt .md .pdf .doc .docx .html .htm';
 
 // GET /api/knowledge — list files in vector store
-router.get('/api/knowledge', requireAuth, async (req, res) => {
+router.get('/api/knowledge', requireAdmin, async (req, res) => {
     if (!HAS_API_KEY || !getVectorStoreId()) return res.json({ ok: true, files: [], vectorStoreId: null });
     try {
         // walk all pages — a bare list() truncates at ~20 files
@@ -78,8 +77,14 @@ router.post('/api/knowledge/upload', requireAdmin, expensiveRateLimiter, upload.
 router.delete('/api/knowledge/:fileId', requireAdmin, async (req, res) => {
     if (!HAS_API_KEY || !getVectorStoreId()) return res.json({ ok: false });
     try {
+        // the local copy goes too, or the boot sync re-uploads the document
+        const meta = await openai.files.retrieve(req.params.fileId).catch(() => null);
         await openai.vectorStores.files.del(getVectorStoreId(), req.params.fileId);
         await openai.files.del(req.params.fileId);
+        if (meta?.filename) {
+            await fs_mod.promises.unlink(path_mod.join(KNOWLEDGE_DIR, path_mod.basename(meta.filename)))
+                .catch(e => { if (e.code !== 'ENOENT') console.warn('[knowledge/delete] local copy:', e.message); });
+        }
         res.json({ ok: true });
     } catch (e) {
         res.json({ ok: false, ...safeError(e, req) });
