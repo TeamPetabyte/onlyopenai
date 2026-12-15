@@ -11,7 +11,7 @@ test('resolveModel: an explicit known model is honoured, with its API path', () 
         { model: 'gpt-5.6-sol', path: 'responses' });
     assert.deepEqual(models.resolveModel('gpt-6-astra', DEFAULT),
         { model: 'gpt-6-astra', path: 'responses' });
-    for (const m of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra']) {
+    for (const m of ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra']) {
         assert.deepEqual(models.resolveModel(m, DEFAULT), { model: m, path: 'responses' });
     }
     assert.deepEqual(models.resolveModel('gpt-6.1-sol', DEFAULT),
